@@ -1,0 +1,23 @@
+# STM32CubeIDE build output
+Debug/
+Release/
+
+# IDE temporary files
+.metadata/
+.settings/language.settings.xml
+*.launch
+
+# macOS files
+.DS_Store
+.localized
+
+# Temporary files
+*.tmp
+*.bak
+*.swp
+
+# Python generated files
+__pycache__/
+*.pyc
+.venv/
+venv/

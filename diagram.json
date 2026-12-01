@@ -1,0 +1,99 @@
+
+{
+  "version": 1,
+  "author": "ITFMU",
+  "editor": "wokwi",
+  "parts": [
+    {
+      "type": "board-stm32-bluepill",
+      "id": "mcu",
+      "top": 0,
+      "left": 0,
+      "attrs": {}
+    },
+    {
+      "type": "wokwi-potentiometer",
+      "id": "pot1",
+      "top": 180,
+      "left": 180,
+      "attrs": {
+        "value": "2048"
+      }
+    },
+    {
+      "type": "wokwi-led",
+      "id": "green",
+      "top": 220,
+      "left": 350,
+      "attrs": {
+        "color": "green"
+      }
+    },
+    {
+      "type": "wokwi-resistor",
+      "id": "r1",
+      "top": 220,
+      "left": 270,
+      "attrs": {
+        "value": "220"
+      }
+    },
+    {
+      "type": "wokwi-led",
+      "id": "red",
+      "top": 320,
+      "left": 350,
+      "attrs": {
+        "color": "red"
+      }
+    },
+    {
+      "type": "wokwi-resistor",
+      "id": "r2",
+      "top": 320,
+      "left": 270,
+      "attrs": {
+        "value": "220"
+      }
+    },
+    {
+      "type": "wokwi-led",
+      "id": "yellow",
+      "top": 420,
+      "left": 350,
+      "attrs": {
+        "color": "yellow"
+      }
+    },
+    {
+      "type": "wokwi-resistor",
+      "id": "r3",
+      "top": 420,
+      "left": 270,
+      "attrs": {
+        "value": "220"
+      }
+    }
+  ],
+  "connections": [
+    ["pot1:VCC", "mcu:3V3.1", "red", []],
+    ["pot1:GND", "mcu:GND.1", "black", []],
+    ["pot1:SIG", "mcu:A0", "orange", []],
+
+    ["mcu:A9", "$serialMonitor:RX", "", []],
+    ["mcu:A10", "$serialMonitor:TX", "", []],
+
+    ["mcu:B0", "r1:1", "green", []],
+    ["r1:2", "green:A", "green", []],
+    ["green:C", "mcu:GND.1", "black", []],
+
+    ["mcu:B1", "r2:1", "red", []],
+    ["r2:2", "red:A", "red", []],
+    ["red:C", "mcu:GND.1", "black", []],
+
+    ["mcu:B12", "r3:1", "orange", []],
+    ["r3:2", "yellow:A", "orange", []],
+    ["yellow:C", "mcu:GND.1", "black", []]
+  ],
+  "dependencies": {}
+}
