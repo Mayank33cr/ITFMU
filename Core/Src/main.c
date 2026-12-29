@@ -23,16 +23,26 @@
 /* USER CODE BEGIN Includes */
 #include <string.h>
 #include <stdio.h>
+#include <math.h>
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
 /* USER CODE BEGIN PTD */
-
+ typedef enum
+{
+    SYS_STATE_INIT = 0,
+    SYS_STATE_NORMAL,
+    SYS_STATE_WARNING,
+    SYS_STATE_CRITICAL,
+    SYS_STATE_SENSOR_FAULT
+} SystemState_t;
 /* USER CODE END PTD */
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-
+  #define ADC_PERIOD_MS       100U
+#define UART_PERIOD_MS      500U
+#define LED_PERIOD_MS       500U
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -42,11 +52,21 @@
 
 /* Private variables ---------------------------------------------------------*/
 ADC_HandleTypeDef hadc1;
-
 UART_HandleTypeDef huart1;
 
 /* USER CODE BEGIN PV */
+static uint32_t last_adc_tick = 0;
+static uint32_t last_uart_tick = 0;
+static uint32_t last_led_tick = 0;
 
+static uint16_t adc_raw = 0;
+static int16_t temp_c_x100 = 0;
+
+static uint8_t sensor_valid = 0U;
+static volatile uint8_t uart_tx_busy = 0U;
+static SystemState_t sys_state = SYS_STATE_INIT;
+
+static char message[64];
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -60,15 +80,89 @@ static void MX_USART1_UART_Init(void);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
+static int16_t ConvertNtcToTempX100(uint16_t raw)
+{
+    const float BETA = 3950.0f;
+    const float T0 = 298.15f;
 
+    /* Protect against invalid ADC values */
+    if (raw == 0U || raw >= 4095U)
+    {
+        return 0;
+    }
+
+    float resistance = 10000.0f / (4095.0f / (float)raw - 1.0f);
+
+    float steinhart = logf(resistance / 10000.0f) / BETA
+                      + (1.0f / T0);
+
+    float temp_c = (1.0f / steinhart) - 273.15f;
+
+    return (int16_t)(temp_c * 100.0f);
+}
+  static const char *StateToString(SystemState_t state)
+{
+    switch (state)
+    {
+        case SYS_STATE_INIT:
+            return "INIT";
+
+        case SYS_STATE_NORMAL:
+            return "NORMAL";
+
+        case SYS_STATE_WARNING:
+            return "WARNING";
+
+        case SYS_STATE_CRITICAL:
+            return "CRITICAL";
+
+        case SYS_STATE_SENSOR_FAULT:
+            return "SENSOR_FAULT";
+
+        default:
+            return "UNKNOWN";
+    }
+}
+
+
+static void UpdateStatusLEDs(SystemState_t state)
+{
+    /* Turn off all three LEDs first */
+    HAL_GPIO_WritePin(GPIOB,
+                      GPIO_PIN_0 | GPIO_PIN_1 | GPIO_PIN_12,
+                      GPIO_PIN_RESET);
+
+    switch (state)
+    {
+        case SYS_STATE_NORMAL:
+            HAL_GPIO_WritePin(GPIOB, GPIO_PIN_0, GPIO_PIN_SET);
+            break;
+
+        case SYS_STATE_WARNING:
+            HAL_GPIO_WritePin(GPIOB, GPIO_PIN_12, GPIO_PIN_SET);
+            break;
+
+        case SYS_STATE_CRITICAL:
+            HAL_GPIO_WritePin(GPIOB, GPIO_PIN_1, GPIO_PIN_SET);
+            break;
+
+        case SYS_STATE_SENSOR_FAULT:
+            HAL_GPIO_WritePin(GPIOB,
+                              GPIO_PIN_1 | GPIO_PIN_12,
+                              GPIO_PIN_SET);
+            break;
+
+        default:
+            break;
+    }
+}
 /* USER CODE END 0 */
 
 /**
   * @brief  The application entry point.
   * @retval int
   */
-int main(void)
-{
+int main(void){
 
   /* USER CODE BEGIN 1 */
 
@@ -107,62 +201,100 @@ int main(void)
     /* USER CODE BEGIN 3 */
 
 
-	  HAL_GPIO_TogglePin(LED_STATUS_GPIO_Port, LED_STATUS_Pin);
+	  uint32_t current_tick = HAL_GetTick();
 
-	  uint32_t adc_value = 0;
-	  char message[80];
-	  char *status;
-
-	  /* Read ADC sensor */
-	  HAL_ADC_Start(&hadc1);
-
-	  if (HAL_ADC_PollForConversion(&hadc1, 100) == HAL_OK)
+	  if (current_tick - last_adc_tick >= ADC_PERIOD_MS)
 	  {
-	      adc_value = HAL_ADC_GetValue(&hadc1);
+	      last_adc_tick = current_tick;
+	      sensor_valid = 0U;
+
+	      if (HAL_ADC_Start(&hadc1) == HAL_OK)
+	      {
+	          if (HAL_ADC_PollForConversion(&hadc1, 10) == HAL_OK)
+	          {
+	              adc_raw = (uint16_t)HAL_ADC_GetValue(&hadc1);
+
+	              if (adc_raw >= 50U && adc_raw <= 4045U)
+	              {
+	                  sensor_valid = 1U;
+	                  temp_c_x100 = ConvertNtcToTempX100(adc_raw);
+	              }
+	          }
+
+	          HAL_ADC_Stop(&hadc1);
+	      }
+
+	      if (sensor_valid == 0U)
+	      {
+	          temp_c_x100 = 0;
+	          sys_state = SYS_STATE_SENSOR_FAULT;
+	      }
+	      else if (temp_c_x100 < 4500)
+	      {
+	          sys_state = SYS_STATE_NORMAL;
+	      }
+	      else if (temp_c_x100 < 6500)
+	      {
+	          sys_state = SYS_STATE_WARNING;
+	      }
+	      else
+	      {
+	          sys_state = SYS_STATE_CRITICAL;
+	      }
+
+	      UpdateStatusLEDs(sys_state);
 	  }
 
-	  HAL_ADC_Stop(&hadc1);
-
-	  /* Fault detection and LED control */
-	  if (adc_value <= 2500)
+	  if ((current_tick - last_uart_tick >= UART_PERIOD_MS)
+	      && (uart_tx_busy == 0U))
 	  {
-	      status = "NORMAL";
+	      last_uart_tick = current_tick;
 
-	      HAL_GPIO_WritePin(GPIOB, GPIO_PIN_0, GPIO_PIN_SET);
-	      HAL_GPIO_WritePin(GPIOB, GPIO_PIN_1, GPIO_PIN_RESET);
-	      HAL_GPIO_WritePin(GPIOB, GPIO_PIN_12, GPIO_PIN_RESET);
+	      int length;
+
+	      if (sensor_valid != 0U)
+	      {
+	          int32_t temp_abs = (temp_c_x100 < 0)
+	                             ? -(int32_t)temp_c_x100
+	                             : (int32_t)temp_c_x100;
+
+	          length = snprintf(message, sizeof(message),
+	                            "TEMP: %s%ld.%02ld C | RAW: %u | STATE: %s\r\n",
+	                            (temp_c_x100 < 0) ? "-" : "",
+	                            (long)(temp_abs / 100),
+	                            (long)(temp_abs % 100),
+	                            (unsigned int)adc_raw,
+	                            StateToString(sys_state));
+	      }
+	      else
+	      {
+	          length = snprintf(message, sizeof(message),
+	                            "TEMP: ERR | RAW: %u | STATE: %s\r\n",
+	                            (unsigned int)adc_raw,
+	                            StateToString(sys_state));
+	      }
+
+	      if (length > 0 && (size_t)length < sizeof(message))
+	      {
+	          uart_tx_busy = 1U;
+
+	          if (HAL_UART_Transmit_IT(&huart1,
+	                                   (uint8_t *)message,
+	                                   (uint16_t)length) != HAL_OK)
+	          {
+	              uart_tx_busy = 0U;
+	          }
+	      }
 	  }
-	  else if (adc_value <= 3000)
+
+	  if (current_tick - last_led_tick >= LED_PERIOD_MS)
 	  {
-	      status = "WARNING";
-
-	      HAL_GPIO_WritePin(GPIOB, GPIO_PIN_0, GPIO_PIN_RESET);
-	      HAL_GPIO_WritePin(GPIOB, GPIO_PIN_1, GPIO_PIN_RESET);
-	      HAL_GPIO_WritePin(GPIOB, GPIO_PIN_12, GPIO_PIN_SET);
+	      last_led_tick = current_tick;
+	      HAL_GPIO_TogglePin(LED_STATUS_GPIO_Port, LED_STATUS_Pin);
 	  }
-	  else
-	  {
-	      status = "CRITICAL";
-
-	      HAL_GPIO_WritePin(GPIOB, GPIO_PIN_0, GPIO_PIN_RESET);
-	      HAL_GPIO_WritePin(GPIOB, GPIO_PIN_1, GPIO_PIN_SET);
-	      HAL_GPIO_WritePin(GPIOB, GPIO_PIN_12, GPIO_PIN_RESET);
-	  }
-
-	  /* Send sensor value and status through UART */
-	  sprintf(message, "ADC: %lu | STATUS: %s\r\n",
-	          (unsigned long)adc_value, status);
-
-	  HAL_UART_Transmit(&huart1,
-	                    (uint8_t*)message,
-	                    strlen(message),
-	                    HAL_MAX_DELAY);
-
-	  HAL_Delay(1000);
-
-
 
   }
+
   /* USER CODE END 3 */
 }
 
@@ -248,7 +380,7 @@ static void MX_ADC1_Init(void)
   */
   sConfig.Channel = ADC_CHANNEL_0;
   sConfig.Rank = ADC_REGULAR_RANK_1;
-  sConfig.SamplingTime = ADC_SAMPLETIME_1CYCLE_5;
+  sConfig.SamplingTime = ADC_SAMPLETIME_55CYCLES_5;
   if (HAL_ADC_ConfigChannel(&hadc1, &sConfig) != HAL_OK)
   {
     Error_Handler();
@@ -336,7 +468,13 @@ static void MX_GPIO_Init(void)
 }
 
 /* USER CODE BEGIN 4 */
-
+void HAL_UART_TxCpltCallback(UART_HandleTypeDef *huart)
+{
+    if (huart->Instance == USART1)
+    {
+        uart_tx_busy = 0;
+    }
+}
 /* USER CODE END 4 */
 
 /**
