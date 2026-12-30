@@ -4,11 +4,11 @@ Bare-metal embedded firmware for industrial telemetry and fault monitoring built
 
 Target & Toolchain
 
-• MCU: STM32F103C8Tx (Arm Cortex-M3)
-• Language: C
-• Configuration & Build: STM32CubeMX (ITFMU.ioc), STM32CubeIDE, STM32 HAL
-• Linker Script: STM32F103C8TX_FLASH.ld
-• Simulation: Wokwi (wokwi.toml)
+- MCU: STM32F103C8Tx (Arm Cortex-M3)
+- Language: C
+- Configuration & Build: STM32CubeMX (ITFMU.ioc), STM32CubeIDE, STM32 HAL
+- Linker Script: STM32F103C8TX_FLASH.ld
+- Simulation: Wokwi (wokwi.toml)
 
 
 
@@ -20,6 +20,6 @@ Build & Run
 
 Roadmap
 
-• Deterministic sensor sampling using hardware timers and DMA
-• Structured telemetry framing over UART with timestamps and checksums
-• Host-side logging and parsing service on Embedded Linux
+- Deterministic sensor sampling using hardware timers and DMA
+- Structured telemetry framing over UART with timestamps and checksums
+- Host-side logging and parsing service on Embedded Linux
